@@ -1,2 +1,27 @@
-My first 3d cube on JAVA
-<img width="1267" height="587" alt="2026-12-19_12-48-28" src="https://github.com/user-attachments/assets/5c2ad97e-b56a-48da-9913-63943fe38662" />
+# Mind Hunter Lab
+
+Интерактивная 3D-лаборатория на Three.js: четыре геометрические фигуры, которые парят, вращаются и реагируют на мышь и тачпад.
+
+**Живая демо:** https://my-3d-khaki.vercel.app/
+
+## Фигуры
+
+- Сфера: Neuroscience
+- Икосаэдр: Artificial Intelligence
+- Тор: Robotics
+- Октаэдр: Human 2.0
+
+## Что реализовано
+
+- Сцена, свет и материалы (Three.js)
+- Подписи к фигурам (CSS2DRenderer)
+- Наведение и клик (Raycaster)
+
+## Стек
+
+JavaScript, Three.js, Vite, Vercel
+
+## Запуск локально
+
+    npm install
+    npm run dev
