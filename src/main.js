@@ -1,4 +1,5 @@
-import * as THREE from "three"; import { CSS2DRenderer, CSS2DObject } from "three/examples/jsm/renderers/CSS2DRenderer.js";
+import * as THREE from "three";
+import { CSS2DRenderer, CSS2DObject } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 
 document.body.style.margin = "0";
 document.body.style.overflow = "hidden";
@@ -9,15 +10,16 @@ scene.background = new THREE.Color(0x05070d);
 const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 100);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setSize(innerWidth, innerHeight);
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.domElement.style.display = "block";
+renderer.domElement.style.touchAction = "none";
 document.body.appendChild(renderer.domElement);
+
 const labelRenderer = new CSS2DRenderer();
-labelRenderer.setSize(innerWidth, innerHeight);
-labelRenderer.domElement.style.position = 'absolute';
-labelRenderer.domElement.style.top = '0';
-labelRenderer.domElement.style.pointerEvents = 'none';
+labelRenderer.domElement.style.position = "absolute";
+labelRenderer.domElement.style.top = "0";
+labelRenderer.domElement.style.left = "0";
+labelRenderer.domElement.style.pointerEvents = "none";
 document.body.appendChild(labelRenderer.domElement);
 
 scene.add(new THREE.AmbientLight(0xffffff, 0.6));
@@ -26,12 +28,13 @@ sun.position.set(5, 5, 5);
 scene.add(sun);
 
 const defs = [
-  { geo: new THREE.SphereGeometry(1, 32, 32), color: 0x4fc3f7 },
-  { geo: new THREE.IcosahedronGeometry(1.2), color: 0x00e5cc },
-  {geo: new THREE.TorusGeometry(0.9, 0.35, 24, 64), color: 0xffb300 },
-  {geo: new THREE.OctahedronGeometry(1.3), color: 0xb388ff },
+  { geo: new THREE.SphereGeometry(1, 32, 32), color: 0x4fc3f7, name: "НЕЙРО-\nНАУКА" },
+  { geo: new THREE.IcosahedronGeometry(1.2), color: 0x00e5cc, name: "ИСКУССТВЕННЫЙ\nИНТЕЛЛЕКТ" },
+  { geo: new THREE.TorusGeometry(0.9, 0.35, 24, 64), color: 0xffb300, name: "РОБОТОТЕХНИКА" },
+  { geo: new THREE.OctahedronGeometry(1.3), color: 0xb388ff, name: "ЧЕЛОВЕК 2.0" },
 ];
 
+const groups = []; // группа = фигура + подпись
 const meshes = defs.map((d, i) => {
   const mesh = new THREE.Mesh(
     d.geo,
@@ -42,26 +45,38 @@ const meshes = defs.map((d, i) => {
       flatShading: i === 1 || i === 3,
     })
   );
-  mesh.position.x = (i - 1.5) * 3.2;
-  scene.add(mesh);
+
+  const div = document.createElement("div");
+  div.textContent = d.name;
+  div.translate = false;
+  div.style.cssText =
+    "color:#cfe8ff;font:600 13px sans-serif;letter-spacing:1px;white-space:pre;text-align:center;line-height:1.4;text-shadow:0 0 8px #4fc3f7";
+  const label = new CSS2DObject(div);
+  label.position.set(0, -2, 0); // под своей фигурой
+
+  const group = new THREE.Group();
+  group.add(mesh, label);
+  group.userData.baseY = 0;
+  scene.add(group);
+  groups.push(group);
   return mesh;
 });
 
-const names = ['NEURO-\nSCIENCE', 'ARTIFICIAL\nINTELLIGENCE', 'ROBOTICS', 'HUMAN 2.0'];
-meshes.forEach((m, i) => {
-  const div = document.createElement('div');
-  div.textContent = names[i];
-  div.style.cssText =
-    'color:#cfe8ff;font:600 13px sans-serif;letter-spacing:2px;white-space:pre;text-align:center;line-height:1.4;text-shadow:0 0 8px #4fc3f7';
-  const label = new CSS2DObject(div);
-  label.position.set(m.position.x, -2.3, 0);
-  scene.add(label);
-});
-
 function resize() {
+  const grid = innerWidth < innerHeight; // вертикальный экран
+
+  groups.forEach((g, i) => {
+    g.position.x = grid ? (i % 2 ? 1.7 : -1.7) : (i - 1.5) * 3.2;
+    g.userData.baseY = grid ? (i < 2 ? 2.4 : -1.8) : 0.3;
+  });
+
   camera.aspect = innerWidth / innerHeight;
-  camera.position.z = camera.aspect < 1 ? 16 : 9;
+  const halfW = grid ? 3.4 : 6.6;
+  const halfH = grid ? 4.6 : 2.8;
+  const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  camera.position.z = Math.max(halfH / tan, halfW / (tan * camera.aspect));
   camera.updateProjectionMatrix();
+
   renderer.setSize(innerWidth, innerHeight);
   labelRenderer.setSize(innerWidth, innerHeight);
 }
@@ -76,9 +91,16 @@ function updatePointer(e) {
   pointer.y = -(e.clientY / innerHeight) * 2 + 1;
 }
 
-addEventListener('pointermove', updatePointer);
+// после касания пальцем подсветка снимается
+function releaseTouch(e) {
+  if (e.pointerType !== "mouse") pointer.set(-10, -10);
+}
 
-addEventListener('pointerdown', (e) => {
+addEventListener("pointermove", updatePointer);
+addEventListener("pointerup", releaseTouch);
+addEventListener("pointercancel", releaseTouch);
+
+addEventListener("pointerdown", (e) => {
   updatePointer(e);
   raycaster.setFromCamera(pointer, camera);
   const hit = raycaster.intersectObjects(meshes)[0];
@@ -91,7 +113,7 @@ function animate() {
   raycaster.setFromCamera(pointer, camera);
   const hit = raycaster.intersectObjects(meshes)[0];
   const hovered = hit ? hit.object : null;
-  document.body.style.cursor = hovered ? 'pointer' : 'default';
+  document.body.style.cursor = hovered ? "pointer" : "default";
 
   meshes.forEach((m, i) => {
     const isHover = m === hovered;
@@ -108,7 +130,8 @@ function animate() {
     m.material.emissiveIntensity +=
       ((isHover ? 0.5 : 0) - m.material.emissiveIntensity) * 0.1;
 
-    m.position.y = Math.sin(t + i) * 0.25;
+    // движется вся группа, поэтому подпись идёт вместе с фигурой
+    groups[i].position.y = groups[i].userData.baseY + Math.sin(t + i) * 0.2;
   });
 
   renderer.render(scene, camera);
