@@ -4,10 +4,23 @@ import { CSS2DRenderer, CSS2DObject } from "three/examples/jsm/renderers/CSS2DRe
 document.body.style.margin = "0";
 document.body.style.overflow = "hidden";
 
+// масштаб страницы на телефоне: строго по ширине экрана
+let meta = document.querySelector('meta[name="viewport"]');
+if (!meta) {
+  meta = document.createElement("meta");
+  meta.name = "viewport";
+  document.head.appendChild(meta);
+}
+meta.content = "width=device-width, initial-scale=1, maximum-scale=1";
+
+// размер реально видимой области
+const viewW = () => window.visualViewport?.width ?? innerWidth;
+const viewH = () => window.visualViewport?.height ?? innerHeight;
+
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x05070d);
 
-const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 100);
+const camera = new THREE.PerspectiveCamera(60, viewW() / viewH(), 0.1, 100);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -63,32 +76,33 @@ const meshes = defs.map((d, i) => {
 });
 
 function resize() {
-  const grid = innerWidth < innerHeight; // вертикальный экран
+  const grid = viewW() < viewH(); // вертикальный экран
 
   groups.forEach((g, i) => {
     g.position.x = grid ? (i % 2 ? 1.7 : -1.7) : (i - 1.5) * 3.2;
     g.userData.baseY = grid ? (i < 2 ? 2.4 : -1.8) : 0.3;
   });
 
-  camera.aspect = innerWidth / innerHeight;
+  camera.aspect = viewW() / viewH();
   const halfW = grid ? 3.4 : 6.6;
   const halfH = grid ? 4.6 : 2.8;
   const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
   camera.position.z = Math.max(halfH / tan, halfW / (tan * camera.aspect));
   camera.updateProjectionMatrix();
 
-  renderer.setSize(innerWidth, innerHeight);
-  labelRenderer.setSize(innerWidth, innerHeight);
+  renderer.setSize(viewW(), viewH());
+  labelRenderer.setSize(viewW(), viewH());
 }
 resize();
 addEventListener("resize", resize);
+window.visualViewport?.addEventListener("resize", resize);
 
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2(-10, -10);
 
 function updatePointer(e) {
-  pointer.x = (e.clientX / innerWidth) * 2 - 1;
-  pointer.y = -(e.clientY / innerHeight) * 2 + 1;
+  pointer.x = (e.clientX / viewW()) * 2 - 1;
+  pointer.y = -(e.clientY / viewH()) * 2 + 1;
 }
 
 // после касания пальцем подсветка снимается
