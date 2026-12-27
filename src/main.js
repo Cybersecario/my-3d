@@ -5,6 +5,7 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { createLab } from "./lab.js";
+import { createRobot } from "./robot.js";
 
 document.body.style.margin = "0";
 document.body.style.overflow = "hidden";
@@ -363,6 +364,7 @@ function openSection(i) {
 }
 
 renderer.domElement.addEventListener("click", (e) => {
+  if (selected === 2) return; // из станции выходим кнопкой «Назад»
   updatePointer(e);
   raycaster.setFromCamera(pointer, camera);
   const hit = raycaster.intersectObjects(meshes, false)[0];
@@ -399,6 +401,9 @@ const parts = groups.map((g, i) => {
   const label = g.children.find((o) => o.isCSS2DObject).element;
   return { list, waves, column, label, power: 0, dim: 1 };
 });
+
+// станция робототехники
+const robot = createRobot({ parent: groups[2], torus: meshes[2], panel, camera });
 
 // короткая подсказка при наведении
 const tip = document.createElement("div");
@@ -475,7 +480,7 @@ function animate() {
 
   raycaster.setFromCamera(pointer, camera);
   const hit = raycaster.intersectObjects(meshes, false)[0];
-  const hovered = hit ? hit.object : null;
+  const hovered = hit && selected !== 2 ? hit.object : null;
   document.body.style.cursor = hovered ? "pointer" : "default";
 
   meshes.forEach((m, i) => {
@@ -526,6 +531,7 @@ function animate() {
   look.y += ((active ? pointer.y : Math.cos(t * 0.23) * 0.3) - look.y) * 0.03;
   animateStage(t, hovered);
 
+  robot.update(t, selected === 2);
   composer.render();
   labelRenderer.render(scene, camera);
   requestAnimationFrame(animate);
