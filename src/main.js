@@ -4,6 +4,7 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
+import { createLab } from "./lab.js";
 
 document.body.style.margin = "0";
 document.body.style.overflow = "hidden";
@@ -21,16 +22,13 @@ meta.content = "width=device-width, initial-scale=1, maximum-scale=1";
 const viewW = () => window.visualViewport?.width ?? innerWidth;
 const viewH = () => window.visualViewport?.height ?? innerHeight;
 
-const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x05070d);
+function additive(extra) {
+  return { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, ...extra };
+}
 
-// фон лаборатории: файл public/lab.jpg
-const bg = new THREE.TextureLoader().load("/lab.jpg", () => {
-  scene.background = bg;
-  resize();
-});
-bg.colorSpace = THREE.SRGBColorSpace;
-scene.backgroundIntensity = 0.25; // приглушаем, чтобы фигуры читались
+const scene = new THREE.Scene();
+
+const lab = createLab(scene); // 3D-зал
 
 const camera = new THREE.PerspectiveCamera(60, viewW() / viewH(), 0.1, 100);
 
@@ -99,14 +97,14 @@ const defs = [
   // стекло
   { geo: new THREE.SphereGeometry(1.1, 64, 64), color: 0x2f8cff, name: "НЕЙРО-\nНАУКА",
     mat: { color: 0x9fd4ff, metalness: 0, roughness: 0, clearcoat: 1,
-      transparent: true, opacity: 0.13, depthWrite: false, envMapIntensity: 5 }, light: 0.05 },
+      transparent: true, opacity: 0.16, depthWrite: false, envMapIntensity: 2.5 }, light: 0.05 },
   // кристаллический металл
   { geo: new THREE.IcosahedronGeometry(1.25, 0), color: 0x00c8d8, name: "ИСКУССТВЕННЫЙ\nИНТЕЛЛЕКТ",
     mat: { color: 0x7fc9d6, metalness: 1, roughness: 0.18, flatShading: true,
       iridescence: 1, envMapIntensity: 2.5 }, light: 0.03 },
   // полированный металл
   { geo: new THREE.TorusGeometry(1.05, 0.2, 48, 128), color: 0x8aa4c8, name: "РОБОТОТЕХНИКА",
-    mat: { color: 0xc9d3e0, metalness: 1, roughness: 0.12, envMapIntensity: 2.2 }, light: 0 },
+    mat: { color: 0xc9d3e0, metalness: 1, roughness: 0.32, envMapIntensity: 1.4 }, light: 0 },
   // полупрозрачный кристалл
   { geo: new THREE.OctahedronGeometry(1.35).scale(0.78, 1.15, 0.78), color: 0x9b30ff, name: "ЧЕЛОВЕК 2.0",
     mat: { color: 0x9a55ff, metalness: 0.2, roughness: 0.02, flatShading: true, clearcoat: 1,
@@ -216,7 +214,7 @@ const meshes = defs.map((d, i) => {
   const group = new THREE.Group();
   const halo = glow(d.color, 3.5, 0.1);
   halo.position.z = -1.5;
-  const shade = glow(0x000008, 5, 0.85);
+  const shade = glow(0x000008, 5, 0.45);
   shade.material.blending = THREE.NormalBlending;
   shade.position.z = -1.8;
   const base = new THREE.Mesh(
@@ -226,141 +224,20 @@ const meshes = defs.map((d, i) => {
   base.rotation.x = -Math.PI / 2 + 0.25;
   base.position.y = -1.6;
   group.userData.base = base;
-  group.add(mesh, label, shade, halo, base);
+  const floorGlow = new THREE.PointLight(d.color, 4, 10, 2);
+  floorGlow.position.set(0, -1.2, 1.5);
+  group.add(mesh, label, shade, halo, base, floorGlow);
   group.userData.baseY = 0;
   scene.add(group);
   groups.push(group);
   return mesh;
 });
 
-// ===== СЛОИ ПРОСТРАНСТВА (дальний слой: картинка с окнами) =====
-function additive(extra) {
-  return { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, ...extra };
-}
-
-// средний план: работающие экраны
-const screens = [[-0.84, 0.55], [0.84, 0.55], [-0.46, 0.5], [0.46, 0.5]].map(([x, y], n) => {
-  const cv = document.createElement("canvas");
-  cv.width = 256;
-  cv.height = 160;
-  const tex = new THREE.CanvasTexture(cv);
-  const mesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.6, 1.6),
-    new THREE.MeshBasicMaterial(additive({ map: tex, opacity: 0.35 }))
-  );
-  mesh.rotation.y = -x * 0.5; // экраны развёрнуты к центру
-  scene.add(mesh);
-  return { mesh, g: cv.getContext("2d"), tex, x, y, n };
-});
-
-function drawScreen({ g, tex, n }, t) {
-  g.clearRect(0, 0, 256, 160);
-  g.strokeStyle = g.fillStyle = "#4fc3ff";
-  g.lineWidth = 2;
-  g.strokeRect(2, 2, 252, 156);
-  g.fillRect(12, 12, 70 + n * 12, 5);
-  if (n > 1) {
-    const at = (k) => [30 + (k % 4) * 65, 55 + Math.floor(k / 4) * 70 + 12 * Math.sin(t + k)];
-    for (let k = 0; k < 8; k++) {
-      g.beginPath();
-      g.moveTo(...at(k));
-      g.lineTo(...at((k + 3) % 8));
-      g.stroke();
-      g.fillRect(at(k)[0] - 4, at(k)[1] - 4, 8, 8);
-    }
-  } else if (n % 2) {
-    for (let k = 0; k < 14; k++) {
-      const h = 25 + 60 * Math.abs(Math.sin(t + k * 0.7 + n));
-      g.fillRect(14 + k * 17, 148 - h, 9, h);
-    }
-  } else {
-    g.beginPath();
-    for (let x = 12; x < 244; x += 4) {
-      g.lineTo(x, 90 + Math.sin(x * 0.05 + t * 2) * 28 * Math.sin(x * 0.013 + t));
-    }
-    g.stroke();
-  }
-  tex.needsUpdate = true;
-}
-
-// средний план: вертикальные конструкции
-const pillars = [-0.66, -0.34, 0.34, 0.66].map((x) => {
-  const mesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.04, 1),
-    new THREE.MeshBasicMaterial(additive({ color: 0x1a5fb4, opacity: 0.35 }))
-  );
-  scene.add(mesh);
-  return { mesh, x };
-});
-
-// источники света: кольцевой светильник и лучи вниз
-const lamp = new THREE.Mesh(
-  new THREE.TorusGeometry(3, 0.04, 8, 96),
-  new THREE.MeshBasicMaterial({ color: 0x2a6f9e })
-);
-lamp.rotation.x = Math.PI / 2 - 0.18;
-const beams = [-0.5, 0, 0.5].map((x) => {
-  const sprite = glow(0x2a8cff, 1, 0.12);
-  scene.add(sprite);
-  return { sprite, x };
-});
-const floorLight = glow(0x0a5cff, 1, 0.3);
-scene.add(lamp, floorLight);
-
-// ближний план: световые линии с бегущими импульсами
-const lines = [0.93, 0.8, -0.82, -0.94].map((y, n) => {
-  const line = new THREE.Mesh(
-    new THREE.PlaneGeometry(1, 0.012),
-    new THREE.MeshBasicMaterial(additive({ color: 0x2a8cff, opacity: 0.35 }))
-  );
-  scene.add(line);
-  return { line, y };
-});
-
-// расставляем слои по размеру экрана: x и y от -1 до 1
-function layoutLayers() {
-  const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-  const size = (z) => {
-    const h = (camera.position.z - z) * tan;
-    return [h * camera.aspect, h];
-  };
-  const narrow = camera.aspect < 1;
-  let [w, h] = size(-4);
-  screens.forEach((o) => {
-    o.mesh.position.set(o.x * w, o.y * h * (narrow ? 1.6 : 1), -4);
-    o.mesh.scale.setScalar(Math.min(1, camera.aspect));
-  });
-  pillars.forEach((o) => {
-    o.mesh.position.set(o.x * w, 0, -5);
-    o.mesh.scale.y = h * 2;
-  });
-  lamp.position.set(0, h * 0.82, -4);
-  lamp.scale.setScalar(Math.min(1, w / 5));
-  beams.forEach((o) => {
-    o.sprite.position.set(o.x * w, h * 0.2, -4.5);
-    o.sprite.scale.set(w * 0.35, h * 1.8, 1);
-  });
-  floorLight.position.set(0, -h * 0.85, -3);
-  floorLight.scale.set(w * 1.8, h * 0.5, 1);
-  [w, h] = size(2);
-  lines.forEach((o) => {
-    o.line.position.set(0, o.y * h, 2);
-    o.line.scale.x = w * 2;
-  });
-}
-
-let frame = 0;
-function animateLayers(t) {
-  if (frame++ % 6 === 0) screens.forEach((o) => drawScreen(o, t));
-  lamp.rotation.z = t * 0.1;
-  beams.forEach((o, n) => (o.sprite.material.opacity = 0.09 + 0.04 * Math.sin(t * 0.7 + n * 2)));
-}
-
 // общее неоновое свечение
 const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
 const composer = new EffectComposer(renderer, target);
 composer.addPass(new RenderPass(scene, camera));
-composer.addPass(new UnrealBloomPass(new THREE.Vector2(viewW(), viewH()), 0.45, 0.5, 0.35));
+composer.addPass(new UnrealBloomPass(new THREE.Vector2(viewW(), viewH()), 0.3, 0.4, 0.65));
 composer.addPass(new OutputPass());
 
 function resize() {
@@ -379,14 +256,7 @@ function resize() {
   camera.updateProjectionMatrix();
   camera.userData.z = camera.position.z;
 
-  // фон заполняет экран без искажений
-  if (bg.image) {
-    const k = camera.aspect / (bg.image.width / bg.image.height);
-    bg.repeat.set(Math.min(k, 1), Math.min(1 / k, 1));
-    bg.offset.set((1 - bg.repeat.x) / 2, (1 - bg.repeat.y) / 2);
-  }
-
-  layoutLayers();
+  lab.setFloor(grid ? -5.6 : -3.1);
 
   renderer.setSize(viewW(), viewH());
   composer.setSize(viewW(), viewH());
@@ -530,22 +400,6 @@ const parts = groups.map((g, i) => {
   return { list, waves, column, label, power: 0, dim: 1 };
 });
 
-// координатная сетка на полу
-const floorGrid = new THREE.GridHelper(40, 40, 0x2a8cff, 0x2a8cff);
-floorGrid.material.transparent = true;
-floorGrid.material.opacity = 0.16;
-floorGrid.material.depthWrite = false;
-floorGrid.scale.z = 0.35;
-scene.add(floorGrid);
-
-// огни транспорта за окнами
-const traffic = Array.from({ length: 14 }, (_, n) => {
-  const light = glow(n % 3 ? 0x4fc3ff : 0xc060ff, 1, 0.7);
-  light.scale.set(0.7, 0.07, 1);
-  scene.add(light);
-  return light;
-});
-
 // короткая подсказка при наведении
 const tip = document.createElement("div");
 tip.translate = false;
@@ -591,12 +445,8 @@ function animateStage(t, hovered) {
     p.column.material.opacity = 0.35 * p.power;
   });
 
-  traffic.forEach((light, n) => {
-    const k = (t * (0.02 + (n % 4) * 0.008) + n * 0.173) % 1;
-    const half = (camera.userData.z + 8) * 0.6 * camera.aspect;
-    light.position.set((n % 2 ? k : 1 - k) * half * 2 - half, ((n * 7) % 11) * 0.45 - 1.5, -8);
-  });
-  floorGrid.position.set(0, -camera.userData.z * 0.62, -4);
+  lab.setAccent(selected >= 0 ? defs[selected].color : 0x2a8cff);
+  lab.update(t);
 
   // камера: общий вид или приближение к выбранной фигуре
   const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
@@ -675,16 +525,9 @@ function animate() {
   look.x += ((active ? pointer.x : Math.sin(t * 0.3) * 0.5) - look.x) * 0.03;
   look.y += ((active ? pointer.y : Math.cos(t * 0.23) * 0.3) - look.y) * 0.03;
   animateStage(t, hovered);
-  if (bg.image) {
-    bg.offset.x = (1 - bg.repeat.x) / 2 + look.x * 0.012;
-    bg.offset.y = (1 - bg.repeat.y) / 2 + look.y * 0.008;
-  }
 
-  animateLayers(t);
   composer.render();
   labelRenderer.render(scene, camera);
   requestAnimationFrame(animate);
 }
 animate();
-
-
