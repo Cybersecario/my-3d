@@ -6,6 +6,7 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { createLab } from "./lab.js";
 import { createRobot } from "./robot.js";
+import { createBrain } from "./brain.js";
 
 document.body.style.margin = "0";
 document.body.style.overflow = "hidden";
@@ -364,7 +365,7 @@ function openSection(i) {
 }
 
 renderer.domElement.addEventListener("click", (e) => {
-  if (selected === 2) return; // из станции выходим кнопкой «Назад»
+  if (selected === 2 || selected === 0) return; // из станции выходим кнопкой «Назад»
   updatePointer(e);
   raycaster.setFromCamera(pointer, camera);
   const hit = raycaster.intersectObjects(meshes, false)[0];
@@ -404,6 +405,9 @@ const parts = groups.map((g, i) => {
 
 // станция робототехники
 const robot = createRobot({ parent: groups[2], torus: meshes[2], panel, camera });
+
+// станция нейронауки
+const brain = createBrain({ parent: groups[0], sphere: meshes[0], panel, camera });
 
 // короткая подсказка при наведении
 const tip = document.createElement("div");
@@ -480,7 +484,7 @@ function animate() {
 
   raycaster.setFromCamera(pointer, camera);
   const hit = raycaster.intersectObjects(meshes, false)[0];
-  const hovered = hit && selected !== 2 ? hit.object : null;
+  const hovered = hit && selected !== 2 && selected !== 0 ? hit.object : null;
   document.body.style.cursor = hovered ? "pointer" : "default";
 
   meshes.forEach((m, i) => {
@@ -532,6 +536,7 @@ function animate() {
   animateStage(t, hovered);
 
   robot.update(t, selected === 2);
+  brain.update(t, selected === 0);
   composer.render();
   labelRenderer.render(scene, camera);
   requestAnimationFrame(animate);
