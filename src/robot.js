@@ -1,7 +1,9 @@
 import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 
 const L1 = 1.15, L2 = 1.05, TOOL = 0.45, SHOULDER = -1.05;
 const rad = THREE.MathUtils.degToRad;
+const SIZE = 1.3; // размер роборуки: 1 = прежний
 
 export function createRobot({ parent, torus, panel, camera }) {
   const root = new THREE.Group();
@@ -34,17 +36,17 @@ export function createRobot({ parent, torus, panel, camera }) {
     return g;
   };
 
-  holo(new THREE.CylinderGeometry(0.62, 0.72, 0.18, 32), root, 0, -1.5);
-  const yaw = new THREE.Group();
+  const oldBase = holo(new THREE.CylinderGeometry(0.62, 0.72, 0.18, 32), root, 0, -1.5);
+  let yaw = new THREE.Group();
   root.add(yaw);
   holo(new THREE.CylinderGeometry(0.34, 0.42, 0.25, 24), yaw, 0, -1.28);
-  const shoulder = joint(yaw, SHOULDER, 0.26);
+  let shoulder = joint(yaw, SHOULDER, 0.26);
   holo(new THREE.CylinderGeometry(0.14, 0.2, L1, 12, 5), shoulder, 0, L1 / 2);
-  const elbow = joint(shoulder, L1, 0.2);
+  let elbow = joint(shoulder, L1, 0.2);
   holo(new THREE.CylinderGeometry(0.1, 0.15, L2, 12, 5), elbow, 0, L2 / 2);
-  const wrist = joint(elbow, L2, 0.14);
+  let wrist = joint(elbow, L2, 0.14);
   holo(new THREE.BoxGeometry(0.34, 0.14, 0.22), wrist, 0, 0.16);
-  const fingers = [-1, 1].map((s) => holo(new THREE.BoxGeometry(0.06, 0.28, 0.14), wrist, s * 0.14, 0.36));
+  let fingers = [-1, 1].map((s) => holo(new THREE.BoxGeometry(0.06, 0.28, 0.14), wrist, s * 0.14, 0.36));
   const tip = new THREE.Object3D();
   tip.position.y = TOOL;
   wrist.add(tip);
@@ -61,6 +63,39 @@ export function createRobot({ parent, torus, panel, camera }) {
   const cube = holo(new THREE.BoxGeometry(0.22, 0.22, 0.22), root);
   cube.material = lamp;
 
+  // модель из Blender заменяет простую; если robot.glb нет, остаётся простая
+  new GLTFLoader().load("/robot.glb", ({ scene }) => {
+    const meshes = [];
+    scene.traverse((o) => o.isMesh && meshes.push(o));
+    const body = new THREE.MeshStandardMaterial({ color: 0x1b4f8f, emissive: 0x0a3a78,
+      metalness: 0.6, roughness: 0.35, transparent: true, opacity: 0.93 });
+    const bright = new THREE.LineBasicMaterial({ color: 0xbff0ff });
+    meshes.forEach((m) => {
+      m.material = body;
+      m.add(new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry, 12), bright));
+    });
+    const get = (name) => scene.getObjectByName(name);
+    root.remove(oldBase, yaw);
+    yaw = get("r_yaw");
+    shoulder = get("r_shoulder");
+    elbow = get("r_elbow");
+    wrist = get("r_wrist");
+    fingers = [get("r_finger_l"), get("r_finger_r")];
+    root.add(get("r_base"), yaw);
+    wrist.add(tip, beam);
+
+    // светящиеся точки на суставах
+    [[shoulder, 0.27], [elbow, 0.21], [wrist, 0.14]].forEach(([joint, r]) => {
+      [-0.27, 0.27].forEach((z) => {
+        for (let i = 0; i < 6; i++) {
+          const d = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 8), lamp);
+          d.position.set(Math.cos((i * Math.PI) / 3) * r * 0.82, Math.sin((i * Math.PI) / 3) * r * 0.82, z);
+          joint.add(d);
+        }
+      });
+    });
+  }, undefined, (error) => console.warn("robot.glb не загружен", error));
+
   // два экрана с живой телеметрией
   const screens = [-1, 1].map((s) => {
     const c = document.createElement("canvas");
@@ -70,7 +105,8 @@ export function createRobot({ parent, torus, panel, camera }) {
     tex.colorSpace = THREE.SRGBColorSpace;
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1),
       new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
-    mesh.position.set(s * 2.35, 0.3, -0.3);
+    mesh.position.set((s * 2.5) / SIZE, 0.1, -0.3);
+    mesh.scale.setScalar(1 / SIZE);
     mesh.rotation.y = -s * 0.4;
     root.add(mesh);
     return { x: c.getContext("2d"), tex, mesh };
@@ -182,7 +218,8 @@ export function createRobot({ parent, torus, panel, camera }) {
       root.visible = power > 0.02;
       torus.visible = power < 0.15;
       if (!root.visible) return;
-      root.scale.setScalar(power);
+      root.scale.setScalar(power * SIZE);
+      root.position.y = 1.5 * (SIZE - 1) * power;   // основание остаётся на месте
 
       const time = t - start;
       let goal = manual;
@@ -197,7 +234,7 @@ export function createRobot({ parent, torus, panel, camera }) {
       wrist.rotation.z = -rad(now.wrist);
       fingers.forEach((f, i) => (f.position.x = (i ? 1 : -1) * (0.06 + now.grip * 0.0013)));
       beam.visible = mode === "scan";
-      beam.material.opacity = 0.14 + Math.sin(t * 8) * 0.04;
+      beam.material.opacity = 0.05 + Math.sin(t * 8) * 0.02;
       cube.visible = mode === "grab";
 
       screens.forEach((s) => (s.mesh.visible = camera.aspect >= 1));
