@@ -5,6 +5,34 @@ const L1 = 1.15, L2 = 1.05, TOOL = 0.45, SHOULDER = -1.05;
 const rad = THREE.MathUtils.degToRad;
 const SIZE = 1.3; // размер роборуки: 1 = прежний
 
+// Небольшая карта отражений для металла. Фон зала и свет других станций не меняются.
+function studioReflections() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+  const sky = ctx.createLinearGradient(0, 0, 0, canvas.height);
+  for (const [level, color] of [[0, "#8997a9"], [0.42, "#344054"], [0.56, "#0b111c"], [1, "#515c6b"]]) {
+    sky.addColorStop(level, color);
+  }
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, 512, 256);
+  // Вертикальные софтбоксы и полосы над рабочей зоной.
+  for (const [x, y, w, h, color] of [
+    [38, 39, 55, 112, "#c2e1ff"], [153, 94, 18, 88, "#fff6e3"],
+    [255, 61, 43, 107, "#fffbf2"], [348, 60, 17, 100, "#a9d8ff"],
+    [410, 40, 45, 99, "#fff5e3"], [94, 20, 260, 25, "#ffffff"],
+    [305, 177, 152, 8, "#819bb2"]
+  ]) {
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, w, h);
+  }
+  const map = new THREE.CanvasTexture(canvas);
+  map.mapping = THREE.EquirectangularReflectionMapping;
+  map.colorSpace = THREE.SRGBColorSpace;
+  return map;
+}
+
 export function createRobot({ parent, torus, panel, camera }) {
   const root = new THREE.Group();
   root.visible = false;
@@ -60,40 +88,43 @@ export function createRobot({ parent, torus, panel, camera }) {
   wrist.add(beam);
 
   // груз для режима захвата
-  const cube = holo(new THREE.BoxGeometry(0.22, 0.22, 0.22), root);
+  const cubeSize = 0.22, maxGap = 0.26;
+  const hold = 100 * cubeSize / maxGap;
+  const cube = holo(new THREE.BoxGeometry(cubeSize, cubeSize, cubeSize), root);
   cube.material = lamp;
 
-  // модель из Blender заменяет простую; если robot.glb нет, остаётся простая
-  new GLTFLoader().load("/robot.glb", ({ scene }) => {
-    const meshes = [];
-    scene.traverse((o) => o.isMesh && meshes.push(o));
-    const body = new THREE.MeshStandardMaterial({ color: 0x1b4f8f, emissive: 0x0a3a78,
-      metalness: 0.6, roughness: 0.35, transparent: true, opacity: 0.93 });
-    const bright = new THREE.LineBasicMaterial({ color: 0xbff0ff });
-    meshes.forEach((m) => {
-      m.material = body;
-      m.add(new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry, 12), bright));
-    });
-    const get = (name) => scene.getObjectByName(name);
-    root.remove(oldBase, yaw);
-    yaw = get("r_yaw");
-    shoulder = get("r_shoulder");
-    elbow = get("r_elbow");
-    wrist = get("r_wrist");
-    fingers = [get("r_finger_l"), get("r_finger_r")];
-    root.add(get("r_base"), yaw);
-    wrist.add(tip, beam);
+  // Только резервная голограмма использует обводку. У GLB свои PBR-материалы.
+  let fingerInset = 0.03;
+  new GLTFLoader().load("/robot.glb?v=metal-1", ({ scene }) => {
+    const names = ["r_base", "r_yaw", "r_shoulder", "r_elbow", "r_wrist", "r_finger_l", "r_finger_r"];
+    const parts = names.map((name) => scene.getObjectByName(name));
+    if (parts.some((part) => !part)) {
+      console.warn("Неполная модель robot.glb, оставлена резервная рука");
+      return;
+    }
 
-    // светящиеся точки на суставах
-    [[shoulder, 0.27], [elbow, 0.21], [wrist, 0.14]].forEach(([joint, r]) => {
-      [-0.27, 0.27].forEach((z) => {
-        for (let i = 0; i < 6; i++) {
-          const d = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 8), lamp);
-          d.position.set(Math.cos((i * Math.PI) / 3) * r * 0.82, Math.sin((i * Math.PI) / 3) * r * 0.82, z);
-          joint.add(d);
-        }
-      });
+    // Материалы разделяются между несколькими деталями. Сохраняем их цвета и фактуру.
+    const materials = new Set();
+    scene.traverse((part) => {
+      if (part.isMesh) materials.add(part.material);
     });
+    const env = studioReflections();
+    for (const mat of materials) {
+      if (!mat.isMeshStandardMaterial) continue;
+      mat.envMap = env;
+      mat.envMapIntensity = 0.95;
+    }
+
+    const [base, turn, upper, lower, hand, left, right] = parts;
+    root.remove(oldBase, yaw);
+    yaw = turn;
+    shoulder = upper;
+    elbow = lower;
+    wrist = hand;
+    fingers = [left, right];
+    fingerInset = 0.08; // от оси пальца до внутренней стороны накладки GLB
+    root.add(base, yaw);
+    wrist.add(tip, beam);
   }, undefined, (error) => console.warn("robot.glb не загружен", error));
 
   // два экрана с живой телеметрией
@@ -132,17 +163,21 @@ export function createRobot({ parent, torus, panel, camera }) {
 
   const spot = (yawDeg) => new THREE.Vector3(Math.cos(rad(yawDeg)) * 1.2, -1.3, -Math.sin(rad(yawDeg)) * 1.2);
 
+  let carrying = false, grabStart;
   function grab(t) {
     const n = Math.floor(t / 8), p = t % 8;
     const from = n % 2 ? -180 : 0, to = n % 2 ? 0 : -180;
-    const keys = [[0, from, -0.4, 80], [1.2, from, -1.3, 80], [1.8, from, -1.3, 20], [3, from, -0.2, 20],
-      [5, to, -0.2, 20], [6.2, to, -1.3, 20], [6.8, to, -1.3, 80], [8, to, -0.4, 80]];
+    const keys = [[0, from, -0.4, 100], [1.2, from, -1.3, 100], [1.8, from, -1.3, hold], [3, from, -0.2, hold],
+      [5, to, -0.2, hold], [6.2, to, -1.3, hold], [6.8, to, -1.3, 100], [8, to, -0.4, 100]];
     const i = keys.findIndex((k) => p < k[0]);
     const A = keys[i - 1], B = keys[i];
     const k = THREE.MathUtils.smoothstep(p, A[0], B[0]);
     const mix = (j) => A[j] + (B[j] - A[j]) * k;
-    if (p > 1.8 && p < 6.8) root.worldToLocal(tip.getWorldPosition(cube.position));
-    else cube.position.copy(spot(p <= 1.8 ? from : to));
+    carrying = p >= 1.8 && p <= 6.2;
+    if (!carrying) {
+      cube.position.copy(spot(p < 1.8 ? from : to));
+      cube.rotation.y = 0;
+    }
     return reach(mix(1), 1.2, mix(2), mix(3));
   }
 
@@ -171,6 +206,7 @@ export function createRobot({ parent, torus, panel, camera }) {
     const pick = (id) => {
       mode = id;
       start = clock;
+      if (id === "grab") grabStart = { ...now };
       sliders.style.display = id === "manual" ? "block" : "none";
       buttons.forEach(([key, b]) => (b.style.background = key === id ? "#1466c8" : "transparent"));
     };
@@ -225,14 +261,26 @@ export function createRobot({ parent, torus, panel, camera }) {
       let goal = manual;
       if (mode === "scan") goal = { yaw: -90 + Math.sin(time * 0.6) * 75, shoulder: 25 + Math.sin(time) * 10,
         elbow: 75, wrist: 50 + Math.sin(time * 2) * 20, grip: 60 };
-      if (mode === "grab") goal = grab(time);
-      for (const key in now) now[key] += (goal[key] - now[key]) * 0.15;
+      if (mode === "grab") {
+        // Траектория уже сглажена в grab. Переходим к ней только при входе.
+        goal = grab(time);
+        const blend = THREE.MathUtils.smoothstep(time, 0, 0.6);
+        for (const key in now) now[key] = THREE.MathUtils.lerp(grabStart[key], goal[key], blend);
+      } else {
+        for (const key in now) now[key] += (goal[key] - now[key]) * 0.15;
+      }
 
       yaw.rotation.y = rad(now.yaw);
       shoulder.rotation.z = -rad(now.shoulder);
       elbow.rotation.z = -rad(now.elbow);
       wrist.rotation.z = -rad(now.wrist);
-      fingers.forEach((f, i) => (f.position.x = (i ? 1 : -1) * (0.06 + now.grip * 0.0013)));
+      const offset = fingerInset + maxGap * now.grip / 200;
+      fingers.forEach((f, i) => (f.position.x = i ? offset : -offset));
+      if (mode === "grab" && carrying) {
+        // После поворота суставов переносим груз вместе с захватом в этом же кадре.
+        root.worldToLocal(tip.getWorldPosition(cube.position));
+        cube.rotation.y = yaw.rotation.y;
+      }
       beam.visible = mode === "scan";
       beam.material.opacity = 0.05 + Math.sin(t * 8) * 0.02;
       cube.visible = mode === "grab";
